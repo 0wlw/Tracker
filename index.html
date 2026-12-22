@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPS tracker</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Public+Sans:wght@400;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"
+      integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<style>
+  :root {
+    --paper: #F6F8F7;
+    --ink: #18262B;
+    --muted: #5B6B70;
+    --line: #D5DDDF;
+    --accent: #0B6E6E;
+    --alert: #B3261E;
+    --live: #1B8A4B;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --paper: #13191C;
+      --ink: #E7EEEF;
+      --muted: #93A4A9;
+      --line: #2A363A;
+      --accent: #4FD1C5;
+      --alert: #FF8A80;
+      --live: #5BD68A;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: "Public Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: var(--ink);
+    background: var(--paper);
+  }
+  #map { position: absolute; inset: 0; }
+
+  .panel {
+    position: absolute;
+    z-index: 1100;
+    top: 16px; left: 16px;
+    width: 300px;
+    max-height: calc(100% - 32px);
+    overflow: auto;
+    padding: 16px;
+    background: var(--paper);
+    color: var(--ink);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    box-shadow: 0 2px 14px rgba(0, 0, 0, 0.18);
+  }
+  .status { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
+  .status.live .dot { background: var(--live); }
+  .status.lost .dot, .status.error .dot { background: var(--alert); }
+  .status.live .dot { animation: pulse 2s ease-out infinite; }
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--live) 55%, transparent); }
+    100% { box-shadow: 0 0 0 10px transparent; }
+  }
+  .seen { margin: 4px 0 0 20px; color: var(--muted); font-size: 0.85rem; }
+
+  .readout {
+    margin: 14px 0 0;
+    padding: 12px 0 0;
+    border-top: 1px solid var(--line);
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 6px 14px;
+    font-variant-numeric: tabular-nums;
+  }
+  .readout dt { color: var(--muted); font-size: 0.9rem; }
+  .readout dd { margin: 0; text-align: right; font-weight: 600; }
+
+  .controls {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+    display: grid;
+    gap: 10px;
+  }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  label { font-size: 0.9rem; }
+  select, button {
+    font: inherit;
+    font-size: 0.9rem;
+    color: var(--ink);
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 6px 10px;
+  }
+  button { cursor: pointer; }
+  button:hover, select:hover { border-color: var(--accent); }
+  a { color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+  @media (max-width: 640px) {
+    .panel { top: 8px; left: 8px; right: 8px; width: auto; padding: 12px; }
+    .readout { margin-top: 10px; padding-top: 10px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .status.live .dot { animation: none; }
+  }
+</style>
+</head>
+<body>
+
+<div id="map" aria-label="Map showing the tracker's position and track"></div>
+
+<aside class="panel">
+  <div id="status" class="status"><span class="dot"></span><span id="statusText">Loading…</span></div>
+  <div id="seen" class="seen"></div>
+
+  <dl class="readout">
+    <dt>Latitude</dt>   <dd id="lat">–</dd>
+    <dt>Longitude</dt>  <dd id="lon">–</dd>
+    <dt>Altitude</dt>   <dd id="alt">–</dd>
+    <dt>Satellites</dt> <dd id="sats">–</dd>
+    <dt>HDOP</dt>       <dd id="hdop">–</dd>
+    <dt>Track length</dt><dd id="len">–</dd>
+  </dl>
+
+  <div class="controls">
+    <div class="row">
+      <label for="range">Show track for</label>
+      <select id="range">
+        <option value="1">Last hour</option>
+        <option value="6">Last 6 hours</option>
+        <option value="24" selected>Last 24 hours</option>
+        <option value="168">Last 7 days</option>
+      </select>
+    </div>
+    <div class="row">
+      <label for="follow">Keep map centred on tracker</label>
+      <input type="checkbox" id="follow" checked>
+    </div>
+    <div class="actions">
+      <button id="fit" type="button">Show whole track</button>
+      <a id="gmaps" href="#" target="_blank" rel="noopener" hidden>Open in Google Maps</a>
+    </div>
+  </div>
+</aside>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script>
+// ====== EDIT THESE ======
+const SUPABASE_URL = "https://rakyiezegcmuxoliqozx.supabase.co";
+const SUPABASE_KEY = "sb_publishable_hlhpVjWYlVo-MtfT12WiJw_u_rrDOjz";
+// ========================
+
+const POLL_MS  = 10000;    // how often to ask for new positions
+const STALE_MS = 150000;   // no update for this long = "signal lost"
+const COLS = "id,created_at,lat,lon,alt,sats,hdop";
+
+// ---- Map ----
+const map = L.map("map", { zoomControl: false }).setView([20, 0], 2);
+L.control.zoom({ position: "bottomright" }).addTo(map);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+  maxZoom: 19,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+}).addTo(map);
+
+const trail = L.polyline([], { color: "#0B6E6E", weight: 4, opacity: 0.85 }).addTo(map);
+const halo  = L.circleMarker([0, 0], { radius: 16, stroke: false, fillColor: "#F2B705", fillOpacity: 0.3 });
+const dot   = L.circleMarker([0, 0], { radius: 8, color: "#18262B", weight: 2, fillColor: "#F2B705", fillOpacity: 1 });
+
+// ---- State ----
+let points = [];
+let lastId = 0;
+let hours = 24;
+let fitNext = true;
+let errorMsg = "";
+
+const $ = (id) => document.getElementById(id);
+
+async function api(query) {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/positions?${query}`, {
+    headers: { apikey: SUPABASE_KEY }
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+async function load(reset) {
+  if (SUPABASE_URL.includes("YOUR_PROJECT") || SUPABASE_KEY.includes("YOUR_")) {
+    errorMsg = "Add your Supabase URL and key at the top of index.html.";
+    updateStatus();
+    return;
+  }
+  try {
+    if (reset) { points = []; lastId = 0; fitNext = true; }
+    let rows;
+    if (lastId === 0) {
+      const since = encodeURIComponent(new Date(Date.now() - hours * 3600e3).toISOString());
+      rows = await api(`select=${COLS}&created_at=gte.${since}&order=id.desc&limit=1000`);
+      rows.reverse();
+    } else {
+      rows = await api(`select=${COLS}&id=gt.${lastId}&order=id.asc&limit=1000`);
+    }
+    errorMsg = "";
+    if (rows.length) {
+      points.push(...rows);
+      if (points.length > 5000) points = points.slice(-5000);
+      lastId = points[points.length - 1].id;
+      draw();
+    }
+  } catch (err) {
+    errorMsg = "Can't reach the database. Retrying…";
+  }
+  updateStatus();
+}
+
+function trackLength() {
+  let metres = 0;
+  for (let i = 1; i < points.length; i++) {
+    metres += L.latLng(points[i - 1].lat, points[i - 1].lon)
+               .distanceTo(L.latLng(points[i].lat, points[i].lon));
+  }
+  return metres >= 1000 ? (metres / 1000).toFixed(2) + " km" : Math.round(metres) + " m";
+}
+
+function draw() {
+  const latlngs = points.map((p) => [p.lat, p.lon]);
+  trail.setLatLngs(latlngs);
+
+  const last = points[points.length - 1];
+  const here = [last.lat, last.lon];
+  [halo, dot].forEach((m) => { m.setLatLng(here); if (!map.hasLayer(m)) m.addTo(map); });
+
+  $("lat").textContent  = last.lat.toFixed(6) + "°";
+  $("lon").textContent  = last.lon.toFixed(6) + "°";
+  $("alt").textContent  = last.alt != null ? last.alt.toFixed(1) + " m" : "–";
+  $("sats").textContent = last.sats != null ? last.sats : "–";
+  $("hdop").textContent = last.hdop != null ? last.hdop.toFixed(1) : "–";
+  $("len").textContent  = trackLength();
+  $("gmaps").href = `https://www.google.com/maps?q=${last.lat},${last.lon}`;
+  $("gmaps").hidden = false;
+
+  if (fitNext) {
+    fitTrack();
+    fitNext = false;
+  } else if ($("follow").checked) {
+    map.panTo(here);
+  }
+}
+
+function fitTrack() {
+  if (!points.length) return;
+  if (points.length === 1 || trail.getBounds().getSouthWest().equals(trail.getBounds().getNorthEast())) {
+    const p = points[points.length - 1];
+    map.setView([p.lat, p.lon], 17);
+  } else {
+    map.fitBounds(trail.getBounds(), { padding: [60, 60], maxZoom: 18 });
+  }
+}
+
+function ago(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return s + " s ago";
+  const m = Math.floor(s / 60);
+  if (m < 60) return m + " min ago";
+  const h = Math.floor(m / 60);
+  return h + " h " + (m % 60) + " min ago";
+}
+
+function updateStatus() {
+  const box = $("status");
+  let cls = "", text = "", seen = "";
+  if (errorMsg) {
+    cls = "error"; text = errorMsg;
+  } else if (!points.length) {
+    text = "No positions in this time range";
+  } else {
+    const last = points[points.length - 1];
+    const age = Date.now() - new Date(last.created_at).getTime();
+    seen = "Last position " + ago(age) + " (" + new Date(last.created_at).toLocaleTimeString() + ")";
+    if (age < STALE_MS) { cls = "live"; text = "Tracker online"; }
+    else { cls = "lost"; text = "No recent signal"; }
+  }
+  box.className = "status " + cls;
+  $("statusText").textContent = text;
+  $("seen").textContent = seen;
+}
+
+// ---- Controls ----
+$("range").addEventListener("change", (e) => { hours = Number(e.target.value); load(true); });
+$("fit").addEventListener("click", () => { $("follow").checked = false; fitTrack(); });
+map.on("dragstart", () => { $("follow").checked = false; });
+
+// ---- Start ----
+load(true);
+setInterval(() => load(false), POLL_MS);
+setInterval(updateStatus, 1000);
+</script>
+</body>
+</html>
